@@ -60,16 +60,23 @@ async function main() {
     throw new Error(`Missing timeline.json at ${timelinePath}`);
   }
   const timeline = JSON.parse(fs.readFileSync(timelinePath, 'utf-8'));
-  const s = timeline.scenes || {};
-  const mid = (key, fallback) => s[key] ? Number(((s[key].start + s[key].end) * 0.5).toFixed(2)) : fallback;
-
-  const shots = [
-    { name: '01_start_hook.png', t: mid('Start', 3.5) },
-    { name: '02_early_cutaway.png', t: mid('Early Middle', 14.0) },
-    { name: '03_deep_mechanism.png', t: mid('Deep Middle', 30.0) },
-    { name: '04_near_climax.png', t: mid('Near-Ending', 50.0) },
-    { name: '05_final_ending.png', t: mid('Final Ending', Math.max(1, timeline.duration - 4)) },
-  ];
+  const plan = JSON.parse(fs.readFileSync(path.join(args.projectDir, 'shots.json'), 'utf8'));
+  const labels = ['Start', 'Early Middle', 'Deep Middle', 'Near-Ending', 'Final Ending'];
+  const names = ['01_start_hook', '02_early_cutaway', '03_deep_mechanism', '04_near_climax', '05_final_ending'];
+  if (plan.provisional !== false || plan.shots?.length !== labels.length ||
+      !Number.isFinite(timeline.duration) || !Number.isFinite(plan.duration) || Math.abs(plan.duration - timeline.duration) > 1/60)
+    throw Error('Need five voice-aligned shots in shots.json');
+  const shots = plan.shots.map(({start,end,key,action}, i) => {
+    const segment = timeline.scenes?.[labels[i]];
+    const [a,b] = action ?? [];
+    const last = i ? plan.shots[i-1].end : 0;
+    if (![start,end,key,a,b,segment?.start,segment?.end].every(Number.isFinite) ||
+        Math.abs(start-last) > 1e-5 || Math.abs(start-segment.start) > 1/60 ||
+        Math.abs(end-segment.end) > 1/60 || (i === 4 && Math.abs(end-timeline.duration) > 1/60) ||
+        !(0 <= start && start <= key && key < end && start <= a && a < b && b <= end))
+      throw Error('Invalid timing or action region, shot ' + (i+1));
+    return {name:names[i]+'.png', t:key, start, poses:[a,(a+b)/2,Math.max(a,Math.min(b,end-1/60))]};
+  });
 
   const executablePath = findChromium();
   const browser = await chromium.launch({
@@ -118,11 +125,24 @@ async function main() {
     });
     console.log('Audio:', JSON.stringify(audioCheck));
 
-    for (const shot of shots) {
-      await page.evaluate((sec) => window.seekTo(sec), shot.t);
-      await page.waitForTimeout(80);
-      await page.screenshot({ path: path.join(args.outDir, shot.name), animations: 'disabled' });
-      console.log(`Saved ${shot.name} @ t=${shot.t}s`);
+    if (!audioCheck.exists || !Number.isFinite(audioCheck.duration) || audioCheck.readyState < 1 ||
+        !(Math.abs(audioCheck.duration - timeline.duration) <= .15)) errors.push('Missing or mismatched narration');
+    async function capture(t, name) {
+      await page.evaluate(seconds => window.seekTo(seconds), t);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.screenshot({ path:path.join(args.outDir, name), animations:'disabled' });
+    }
+    const clean = await page.evaluate(() => typeof window.setReviewClean === 'function');
+    if (!clean) errors.push('Missing window.setReviewClean');
+    for (const [i,shot] of shots.entries()) {
+      await capture(shot.t, shot.name);
+      if (i) {
+        await capture(Math.max(0,shot.start-1/60), 'cut'+i+'-0.png');
+        await capture(shot.start, 'cut'+i+'-1.png');
+      }
+      if (clean) await page.evaluate(() => window.setReviewClean(true));
+      for (const [j,t] of shot.poses.entries()) await capture(t, 'motion'+i+'-'+j+'.png');
+      if (clean) await page.evaluate(() => window.setReviewClean(false));
     }
 
     // Determinism check
@@ -150,12 +170,15 @@ async function main() {
     await hudPage.waitForTimeout(100);
     await hudPage.screenshot({ path: path.join(args.outDir, '06_hud_preview.png'), animations: 'disabled' });
 
+    const hiddenHud = () => hudPage.evaluate(() => {
+      const el = document.getElementById('preview-hud');
+      return !el || el.hidden || el.classList.contains('hud-hidden') || getComputedStyle(el).display === 'none';
+    });
+    if (await hiddenHud()) errors.push('HUD missing or hidden before H');
     await hudPage.keyboard.press('KeyH');
     await hudPage.waitForTimeout(120);
-    const hidden = await hudPage.evaluate(() => {
-      const el = document.getElementById('preview-hud');
-      return el ? el.classList.contains('hud-hidden') : null;
-    });
+    const hidden = await hiddenHud();
+    if (!hidden) errors.push('H key did not hide HUD');
     console.log(`H key hides HUD: ${hidden}`);
     console.log(`Console/Page errors: ${errors.length}`, errors);
     console.log(`HTTP >=400 responses: ${badAssets.length}`, badAssets);

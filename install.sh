@@ -9,6 +9,7 @@ SKILLS=(
   "cutaway-voiceover-script"
   "cutaway-visual-anchors"
   "cutaway-threejs-studio"
+  "nano-code2video"
 )
 
 echo "==> Installing cutaway-3d-explainer-skills suite into ${INSTALL_ROOT} ..."
@@ -49,7 +50,7 @@ link_into_dir() {
 }
 
 echo ""
-echo "==> Linking all 5 skills into agent skill directories..."
+echo "==> Linking all 6 skills into agent skill directories..."
 link_into_dir "${HOME}/.agents/skills" "AGENTS"
 if [ -d "${HOME}/.gemini/config" ]; then
   link_into_dir "${HOME}/.gemini/config/skills" "GEMINI"
@@ -72,6 +73,6 @@ for tool in python3 uv node npm ffmpeg ffprobe; do
 done
 
 echo ""
-echo "✅ cutaway-3d-explainer-skills (5 skills) installed successfully!"
+echo "✅ cutaway-3d-explainer-skills (6 skills) installed successfully!"
 echo "   Repo: ${INSTALL_ROOT}"
 echo "   Skills: ${SKILLS[*]}"

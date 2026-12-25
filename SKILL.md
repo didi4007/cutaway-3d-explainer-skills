@@ -25,7 +25,8 @@ description: >-
 3. **阶段 3 · 视觉锚点参考图** → 读取并遵循 [cutaway-visual-anchors](./skills/cutaway-visual-anchors/SKILL.md)
    - 先生成第 1 张「起始画面（钩子）」作为风格、材质、光影、背景锚点并目视/尺寸检验；再并行生成第 2–5 张 9:16 竖屏参考图，落盘校验无文字污染与统一配色语义。
 
-4. **阶段 4 · Three.js 3D 工程、预览与导出** → 读取并遵循 [cutaway-threejs-studio](./skills/cutaway-threejs-studio/SKILL.md)
+4. **阶段 4 · nano-code2video 场景生成、试渲染与原工程交付** → 读取并遵循 [cutaway-threejs-studio](./skills/cutaway-threejs-studio/SKILL.md)
+   - 由工作室先加载套件内的 NVlabs 单机技能和当前引擎指引。新镜头先做单镜试模，现有工程只修失败镜头。最终流程保留时间轴、字幕与审片。
    - **门禁 2（原始素材强校验）**：必须同时拿到 5 张可读参考图 + **用户提供的最终旁白音频文件**（WAV/MP3/M4A）；缺失任何附件必须立即暂停并告知用户，严禁私自用 TTS 替代配音或假设文件存在。
    - 完成 `faster-whisper` 时间戳对齐、Vite + Three.js 确定性 `window.seekTo(seconds)` 3D 场景、动态逐词字幕、3D 投影标注、无头 Chromium 多时间点自检后，**先启动本地预览交付用户审看**。
    - **门禁 3（渲染确认）**：只有用户明确确认预览效果后，才运行 `render.js` 导出 `1080×1920 @ 60fps` 的 `final_3d_explainer.mp4`。

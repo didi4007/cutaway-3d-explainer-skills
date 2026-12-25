@@ -1,102 +1,44 @@
 ---
 name: cutaway-threejs-studio
 description: >-
-  Builds a deterministic 1080x1920 60fps Vite + Three.js + Playwright + FFmpeg 3D cutaway
-  explainer video from 5 reference images and 1 user-supplied voiceover audio file.
-  Handles ffprobe inspection, faster-whisper word timestamps, Three.js scene/cutaway/animation,
-  synced word-highlight captions, 3D projected callouts, Preview HUD, headless visual QA,
-  and confirmed final MP4 export.
-  Use when the user provides 5 3D reference frames and a voiceover audio file to build a
-  Three.js cutaway explainer video (e.g. "用Three.js做3D剖面视频", "根据5张参考图和旁白生成视频").
+  Stage 4 of the cutaway workflow. Use NVlabs nano-code2video for Three.js or Blender
+  scene generation and shot previews. Keep voice alignment, interactive review,
+  deterministic captions and approved 1080x1920 60fps delivery.
 ---
 
-# Vite + Three.js 3D 剖面视频工作室（cutaway-threejs-studio）
+# 3D 剖面工作室 · Nano Code2Video
 
-将用户提供的 **5 张 9:16 3D 参考图 + 1 份最终旁白音频** 转化为连续、确定性驱动（`window.seekTo(seconds)`）、可交互预览且可逐帧导出 `1080×1920 @ 60fps` MP4 的完整 3D 剖面科普视频工程。
+## 第 4 阶段从这里开始
 
-开始前建议阅读避坑手册：[references/pitfalls-and-lighting.md](./references/pitfalls-and-lighting.md)。
+调用本阶段时，先读 [NVlabs 的 nano-code2video](../nano-code2video/SKILL.md)，再按引擎只读 [Three.js](../nano-code2video/references/threejs.md) 或 [Blender](../nano-code2video/references/blender.md)。同一任务只加载一次。Studio 负责输入、审片和交付，Nano 负责第一版场景代码、动画和试渲染。下文是本项目明确要求，优先保留真实旁白、Vite 预览、字幕、QA 与既有工程文件。不要创建合成旁白、第二套成片驱动，也不要按上游清理建议删除用户文件。
 
-## 一、执行前硬性门禁（缺一不可）
+1. 找到项目根目录和本技能实际目录（下称 `STUDIO`，先解析软链接）。已有工程先跑原构建并记录失败镜头和秒数。保留可用模型、字幕和入口。只修问题镜头及必要依赖。新镜头先做难度最高的一镜。
+2. 读取五张参考、分镜和时间轴。以 `shots.json` 的 `shots` 为唯一镜头表，顺序是 Start、Early Middle、Deep Middle、Near-Ending、Final Ending。总时长用秒数 `duration`，每镜含 `start,end,key,action:[起,止],roi:[x,y,w,h],cue,watch,reference`，ROI 使用画幅比例。缺表时按已有资料补齐。未对齐时标记 `provisional:true`，只做试模。
+3. 核实用户原始 WAV、MP3 或 M4A。用 `ffprobe` 检查时长和音轨，保留原文件和采样率。沿用已核准的 `src/timeline.json`。缺失时按下面命令提取，逐词校正同音字、断句和触发点，按实录修订镜头表和 timeline.scenes 后才设 `provisional:false`。正式制作需要五张参考和最终录音。
 
-1. **逐一确认附件真实可读**：
-   - 5 张参考图片（依次对应 `Start`、`Early Middle`、`Deep Middle`、`Near-Ending`、`Final Ending`）；
-   - 1 份完整原始旁白音频（WAV / MP3 / M4A）。
-2. 若任何附件缺失或不可读，**立即暂停并明确告知用户**；严禁假设文件存在、严禁私自用 TTS 重新配音、严禁将 5 张图片简单拼成幻灯片。
-
-## 二、标准工程结构
-
-在工作区创建 `Explanation video/<TOPIC_FOLDER>/`：
-
-```text
-Explanation video/<TOPIC_FOLDER>/
-├── index.html
-├── package.json            # script 使用 node ./node_modules/vite/bin/vite.js 兼容 ExFAT
-├── vite.config.js          # 支持 /assets Range 请求与音频复制
-├── render.js               # 可直接复制自本技能 scripts/render.js
-├── assets/
-│   ├── reference_1..5.png
-│   └── voiceover.<ext>
-├── src/
-│   ├── main.js             # 入口、音频同步、Preview HUD（H 键显隐）、?hud=0 渲染模式
-│   ├── scene.js            # #17212B->#263341 渐变背景、RoomEnvironment、三点光、克制 Bloom
-│   ├── models.js           # 按参考图忠实还原外部主体、剖切双半壳、内部结构与微距世界
-│   ├── camera.js           # 5 阶段连续运镜（每次 lookAt 后强制 camera.updateMatrixWorld(true)）
-│   ├── animation.js        # 纯时间函数 window.seekTo(seconds)，严禁帧累积状态
-│   ├── captions.js         # 底部 22% 安全区逐词高亮字幕 + 3D 投影白色引导线标注
-│   ├── timeline.json       # 由 extract_timestamps.py 生成并人工按语义边界校准
-│   └── styles.css
-└── scripts/
-    └── extract_timestamps.py
+```bash
+uv run --with faster-whisper --with numpy python3 "$STUDIO/scripts/extract_timestamps.py" --audio assets/voiceover.wav --out src/timeline.json --model medium --prompt "本期术语"
 ```
 
-## 三、严格执行顺序
+## 场景写一次，试渲染与预览共用
 
-### 第 1 步：音频检测与逐词时间戳提取
-1. 使用 `ffprobe` 校验音频格式、采样率、声道数与精确总时长 `duration`。
-2. 使用 `uv run` 运行通用脚本提取逐词时间戳（避开 ExFAT 盘 `.venv` 问题与 PyAV 崩溃）：
-   ```bash
-   uv run --with faster-whisper --with numpy python3 scripts/extract_timestamps.py \
-     --audio assets/voiceover.wav \
-     --out src/timeline.json \
-     --model medium \
-     --prompt "<填入主题核心专业词，提高中文准确率>"
-   ```
-3. **完整读取 `src/timeline.json` 并校准**：
-   - 修复明显同音错字（绝不改写原意）；
-   - 若 ASR 输出单字 token，按语义合并为 2–4 字自然词块并严格继承原字符时间戳；
-   - **按语义切换点手动核准 5 个 scene 的 `start`/`end`**，禁止机械五等分！
+- 一张表驱动镜头、动作与相机。复用几何、材质、灯光和缓动。固定随机种子，姿态只依赖绝对时间。先看轮廓、接触和剖切内壁，再看材质、折射和运动。禁止用参考图推拉代替三维动作。不要为了缩行删除物理细节。
+- 默认 Three.js。新项目根目录 `scene.js` 提供 `window.initFilm(W,H)`，返回 `{gl,draw(t)}`。使用 `window.SHOTS`，试模脚本会自动注入，Vite 入口从同一 JSON 设置它。试模只支持单模块和 `three`、`three/addons/`，场景不得依赖网页控件。全屏后处理平面设 `frustumCulled=false`。按传入宽高创建 WebGL 缓冲区，像素比 1。每次更新后同步相机与对象矩阵。
+- 已有多模块、贴图或 DOM 依赖的工程直接复用 Vite 的 `window.seekTo(t)` 和原 QA 取样，禁止为适配单模块而重写整片。新增的独立部件可单独试模。
+- 选用 Blender 时，根目录 `scene.py` 读取同一 `shots.json`，第 1 帧对应 0 秒，60 fps。用 `--python-exit-code 1` 后台试帧。能复用的模型转入原场景。离线渲染的复杂镜头按绝对帧同步到同一预览，保留字幕和审片。Blender 的原生场景无需模拟浏览器 API。若用户明确要求纯 Blender 交付，按官方 Blender 指引处理，保留原音与确认流程。
 
-### 第 2 步：构建 Vite + Three.js 确定性场景
-1. **外置盘兼容性**：若项目位于 ExFAT 盘，执行 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-bin-links`。
-2. **视觉与材质规范**：
-   - 深灰蓝 `#17212B` → 石墨灰 `#263341` 摄影棚渐变背景（避免纯黑）；
-   - `RoomEnvironment` 环境反射（强度约 `0.35–0.45`，防白瓷过曝）；
-   - `UnrealBloomPass` 必须克制（`threshold >= 0.92`, `strength <= 0.36`, `radius <= 0.38`），仅让HDR高能发光体泛光；
-   - **重要**：透明玻璃外壳若需清晰展示内部雕塑主体，优先使用 Fresnel 半透明玻璃（`transparent: true, depthWrite: false`）而非重度 `transmission`，同时将内部白瓷主体保持 `transparent: false`；
-   - 所有动画统一由 `window.seekTo(seconds)` 驱动，绝不使用 `+= dt` 状态累积。
-3. **字幕与标注**：
-   - 字幕位于底部约 22% 安全区，每次 2–3 个重点词块，当前朗读词用暖金或冰青高亮；
-   - 悬浮标注使用纤细白色引导线与锚点，实时从 3D 世界坐标投影（必须先执行 `camera.updateMatrixWorld(true)`）。
-   - 提供可由 **`H`** 键显隐的 Preview HUD（播放/暂停、拖动条、时间读数、5 阶段快捷跳转、同步音频）；URL 含 `?hud=0` 时自动隐藏并关闭字幕 CSS 过渡。
+从工程根目录运行下列试模命令。根目录只放当前引擎的 `scene.js` 或 `scene.py`。数字选镜头，省略时采样五个关键帧和尾帧。输出 `qa/nano-3.jpg` 或 `qa/nano-all.jpg`。Three.js 复用官方 `assets/capture.cjs`，临时副本只改规格行，额外回跳一帧做一致性检查。仅运行受信任的本地场景。
 
-### 第 3 步：构建与无头 Chromium 多时间点自检（严禁只看构建成功！）
-1. 执行 `npm run build` 确认零打包错误。
-2. 后台启动 Vite 预览服务（默认 `http://127.0.0.1:5173/`）。
-3. 运行本技能内置质检脚本：
-   ```bash
-   node scripts/qa_verify.mjs \
-     --url http://127.0.0.1:5173 \
-     --project-dir . \
-     --out-dir /tmp/qa_frames
-   ```
-4. **用读图工具逐张目视检查全部截图**（包含 5 个阶段关键帧 + 1 张带 HUD 预览图）：
-   - 核查是否忠实对应 5 张参考图、构图是否完整（主体不裁切）、白瓷是否有立体阴影而非过曝、玻璃是否遮挡内部主体、标注引导线是否精准指中目标且不越界、控制台报错是否为 `0`、确定性两次截图是否逐字节一致（`byte-exact: true`）。
-   - 发现问题立即修复代码并重新构建 + 复检，直至全部过关。
+```bash
+python3 "$STUDIO/scripts/nano_preview.py" 3
+python3 "$STUDIO/scripts/nano_preview.py"
+```
 
-### 第 4 步：交付预览，确认后再导出 60fps MP4
-- **暂停并向用户汇报预览地址、操作方式、时间轴划分与实测结果**。
-- **门禁 3**：仅在用户明确回复确认预览效果后，才运行：
-  ```bash
-  node render.js
-  ```
-  自动通过 Playwright 无头 Chromium（`1080×1920`, `?hud=0`）逐帧调用 `window.seekTo(frame / 60)` 并经 FFmpeg（`-c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k`）完整导出 `final_3d_explainer.mp4`。
+先看一张六帧对照图。定位到具体时刻和动作，只重做失败镜头，复查相邻切点。共享函数改动需重查所有受影响镜头。若画面漂移，先查随机数、增量更新、异步加载和缓存，禁止靠加延时掩盖。连续动作需实速及慢放复核。
+
+## 原工程接口与交付
+
+1. 保留 `index.html`、Vite、ES 模块和 `playwright-core`。外置 ExFAT 盘用 `npm install --no-bin-links`，脚本直接调用 `node ./node_modules/vite/bin/vite.js`。构建时将音频与资源复制进 `dist`。遇到环境问题再读[避坑手册](references/pitfalls-and-lighting.md)。
+2. 旁白时钟驱动预览。网页的 `window.seekTo(seconds)` 调用同一个 draw 并更新逐词高亮字幕和三维投影标注。加载后设 `window.__SCENE_READY__=true`。提供 `window.setReviewClean(bool)` 隐藏和恢复文字及引导线。`?hud=0` 隐藏控件并关闭过渡，保留字幕。支持播放、暂停、拖动、五镜跳转与 H 键。窄屏控件不能挡住画面。
+3. 构建并预览，在工程内执行 `node "$STUDIO/scripts/qa_verify.mjs" --url http://127.0.0.1:5173 --project-dir . --out-dir qa`。检查真实语音、镜头前中后、切点、倒拖重播、HUD 与控制台。实机帧与参考图分开，记录未解决问题。静帧、像素一致或构建成功都不能代替审片。
+4. 先交预览。确认用户认可当前版本后，使用本阶段 `scripts/render.js` 作为工程的 `render.js`，保留旧项目的必要定制。只运行一次 `node render.js`。成片包含网页字幕与原旁白，不能只抓 WebGL。核验 `final_3d_explainer.mp4` 的 H.264、AAC、1080×1920、60fps、帧数、首尾和切点。中断后从头重新导出。

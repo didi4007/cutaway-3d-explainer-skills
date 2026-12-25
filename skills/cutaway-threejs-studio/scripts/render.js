@@ -1,184 +1,122 @@
 #!/usr/bin/env node
-/**
- * Deterministic 1080x1920 @ 60fps renderer using Playwright Chromium + FFmpeg pipe.
- * Run inside project directory after `npm run build` and explicit user preview approval.
- */
+// Run from the built project after preview approval. Capture the whole stage, including DOM captions.
+import fs from 'node:fs'
+import path from 'node:path'
+import { homedir } from 'node:os'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { pipeline } from 'node:stream/promises'
+import { createRequire } from 'node:module'
 
-import fs from 'node:fs';
-import path from 'node:path';
-import http from 'node:http';
-import os from 'node:os';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
+const require = createRequire(path.resolve('package.json'))
+const output = 'final_3d_explainer.mp4'
+const temp = output + '.part-' + process.pid + '.mp4'
+const width = 1080, height = 1920, fps = 60
+const {duration, audioMeta} = JSON.parse(fs.readFileSync('src/timeline.json', 'utf8'))
+const frames = Math.round(duration * fps)
+if (!Number.isFinite(duration) || frames < 1) throw Error('Invalid timeline duration')
+if (!fs.existsSync('dist/index.html')) throw Error('Missing dist/index.html. Run npm run build first.')
 
-const ROOT = process.cwd();
-const DIST_DIR = path.join(ROOT, 'dist');
-const TIMELINE_PATH = path.join(ROOT, 'src', 'timeline.json');
-const OUT_MP4 = path.join(ROOT, 'final_3d_explainer.mp4');
-
-const WIDTH = 1080;
-const HEIGHT = 1920;
-const FPS = 60;
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.svg': 'image/svg+xml',
-};
-
-function findAudioPath(timeline) {
-  const rel = timeline?.audioMeta?.file;
-  if (rel) {
-    const p1 = path.join(ROOT, rel);
-    if (fs.existsSync(p1)) return p1;
-    const p2 = path.join(ROOT, 'assets', path.basename(rel));
-    if (fs.existsSync(p2)) return p2;
+function voiceFile(file) {
+  if (file) {
+    const candidates = path.basename(file) === file ? ['assets/' + file, file] : [file]
+    for (const candidate of candidates) if (fs.statSync(candidate, {throwIfNoEntry:false})?.isFile()) return candidate
+    throw Error('Missing narration: ' + file)
   }
-  const assetsDir = path.join(ROOT, 'assets');
-  if (fs.existsSync(assetsDir)) {
-    const candidate = fs.readdirSync(assetsDir).find((f) => /\.(wav|mp3|m4a)$/i.test(f) && !f.startsWith('._'));
-    if (candidate) return path.join(assetsDir, candidate);
-  }
-  throw new Error('Could not locate voiceover audio file inside assets/.');
+  const files = fs.readdirSync('assets').filter(f => !f.startsWith('.') && /\.(wav|mp3|m4a)$/i.test(f))
+  if (files.length !== 1) throw Error('Specify audioMeta.file for the final narration')
+  return 'assets/' + files[0]
 }
 
-function findChromiumExecutable() {
-  const cacheRoot = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright');
-  if (fs.existsSync(cacheRoot)) {
-    const dirs = fs.readdirSync(cacheRoot).filter((d) => d.startsWith('chromium-')).sort().reverse();
-    for (const dir of dirs) {
-      const candidates = [
-        path.join(cacheRoot, dir, 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'),
-        path.join(cacheRoot, dir, 'chrome-mac-x64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'),
-        path.join(cacheRoot, dir, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
-      ];
-      for (const c of candidates) {
-        if (fs.existsSync(c)) return c;
-      }
-    }
+const audio = path.resolve(voiceFile(audioMeta?.file))
+const check = spawnSync('ffmpeg', ['-hide_banner','-nostats','-i',audio,'-map','0:a:0',
+  '-af','aresample=48000,astats=measure_perchannel=none:measure_overall=Number_of_samples+Peak_level',
+  '-f','null','-'], {stdio:['ignore','ignore','pipe'], encoding:'utf8'})
+if (check.status !== 0) throw check.error || Error(check.stderr)
+const samples = Number(check.stderr.match(/Number of samples: (\d+)/)?.[1])
+const peak = Number(check.stderr.match(/Peak level dB: (\S+)/)?.[1])
+if (!Number.isFinite(peak)) throw Error('Silent or unreadable narration')
+if (!(Math.abs(samples / 48000 - duration) <= 1 / fps)) throw Error('Narration duration differs from timeline')
+
+async function* capture(page) {
+  let failure
+  page.on('pageerror', error => failure = error)
+  page.on('console', msg => { if (msg.type() === 'error') failure = Error(msg.text()) })
+  page.on('response', res => { if (res.status() >= 400) failure = Error(res.status()+' '+res.url()) })
+  await page.goto(url, {waitUntil:'load'})
+  await page.waitForFunction(() => window.__SCENE_READY__ && typeof window.seekTo === 'function')
+  await page.evaluate(() => document.fonts.ready.then(() => true))
+  for (let i = 0; i < frames; i++) {
+    await page.evaluate(t => window.seekTo(t), i / fps)
+    const image = await page.screenshot({animations:'disabled'})
+    if (failure) throw failure
+    yield image
+    if ((i + 1) % 180 === 0) console.log(i + 1, '/', frames)
   }
-  return undefined;
 }
 
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const cleanPath = (req.url || '/').split('?')[0];
-      const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
-      let filePath = path.join(DIST_DIR, rel);
-      if (!fs.existsSync(filePath)) filePath = path.join(ROOT, rel);
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        res.writeHead(404);
-        res.end('Not found');
-        return;
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
-    });
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      resolve({ server, url: `http://127.0.0.1:${addr.port}/?hud=0` });
-    });
-  });
+function verify() {
+  const {streams:[video, sound]} = JSON.parse(execFileSync('ffprobe',
+    ['-v','error','-of','json','-show_streams',temp]))
+  if (video?.codec_name !== 'h264' || sound?.codec_name !== 'aac' ||
+      video.width !== width || video.height !== height || video.r_frame_rate !== fps + '/1' ||
+      Number(video.nb_frames) !== frames || !(Math.abs(sound.duration - video.duration) <= 1 / fps))
+    throw Error('Invalid export: check streams, frames and duration')
 }
 
-async function main() {
-  if (!fs.existsSync(DIST_DIR)) throw new Error('dist/ not found. Run `npm run build` first.');
-  if (!fs.existsSync(TIMELINE_PATH)) throw new Error('src/timeline.json not found.');
-
-  const require = createRequire(path.join(ROOT, 'package.json'));
-  const { chromium } = require('playwright-core');
-
-  const timeline = JSON.parse(fs.readFileSync(TIMELINE_PATH, 'utf-8'));
-  const audioPath = findAudioPath(timeline);
-  const duration = Number(timeline.duration);
-  const totalFrames = Math.ceil(duration * FPS);
-
-  console.log(`[render] Audio: ${audioPath}`);
-  console.log(`[render] Duration: ${duration.toFixed(6)}s | Frames: ${totalFrames} @ ${FPS}fps | Out: ${OUT_MP4}`);
-
-  const { server, url } = await startStaticServer();
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath: findChromiumExecutable(),
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--use-gl=angle',
-      '--use-angle=metal',
-      '--enable-unsafe-swiftshader',
-    ],
-  });
-
-  const ffmpeg = spawn(
-    'ffmpeg',
-    [
-      '-y',
-      '-f', 'image2pipe',
-      '-vcodec', 'png',
-      '-r', String(FPS),
-      '-i', '-',
-      '-i', audioPath,
-      '-map', '0:v:0',
-      '-map', '1:a:0',
-      '-c:v', 'libx264',
-      '-crf', '16',
-      '-preset', 'medium',
-      '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac',
-      '-b:a', '192k',
-      '-movflags', '+faststart',
-      '-shortest',
-      OUT_MP4,
-    ],
-    { stdio: ['pipe', 'inherit', 'inherit'] }
-  );
-
+const {chromium} = require('playwright-core')
+// Intercept only built files and legacy assets, without an extra Vite server or its exit handlers.
+const url = 'http://127.0.0.1/?hud=0'
+const roots = ['dist','assets'].filter(p => fs.existsSync(p)).map(p => fs.realpathSync(p) + path.sep)
+async function serve(route) {
   try {
-    const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
-    await page.goto(url, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => typeof window.seekTo === 'function' && window.__SCENE_READY__ === true, {
-      timeout: 30000,
-    });
-
-    const t0 = Date.now();
-    for (let frame = 0; frame < totalFrames; frame++) {
-      const t = Math.min(duration, frame / FPS);
-      await page.evaluate((sec) => window.seekTo(sec), t);
-      const buf = await page.screenshot({ type: 'png', animations: 'disabled' });
-      if (!ffmpeg.stdin.write(buf)) {
-        await new Promise((resolve) => ffmpeg.stdin.once('drain', resolve));
-      }
-      if (frame % 60 === 0 || frame === totalFrames - 1) {
-        const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-        const pct = (((frame + 1) / totalFrames) * 100).toFixed(1);
-        console.log(`[render] ${frame + 1}/${totalFrames} (${pct}%) | t=${t.toFixed(2)}s | elapsed=${elapsed}s`);
-      }
+    const request = new URL(route.request().url())
+    if (request.origin !== new URL(url).origin) return route.abort()
+    const name = decodeURIComponent(request.pathname.slice(1)) || 'index.html'
+    if (name === 'favicon.ico') return route.fulfill({status:204})
+    const file = fs.realpathSync(fs.existsSync(path.join('dist',name)) ? path.join('dist',name) : name)
+    if (roots.some(root => file.startsWith(root)) && fs.statSync(file).isFile()) {
+      return route.fulfill({path:file})
     }
-
-    ffmpeg.stdin.end();
-    await new Promise((resolve, reject) => {
-      ffmpeg.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}`))));
-    });
-    console.log(`[render] Done: ${OUT_MP4}`);
-  } finally {
-    await browser.close();
-    server.close();
-  }
+  } catch {}
+  return route.fulfill({status:404})
 }
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+let browser, encoder, stopped, closed
+function cancel() {
+  stopped = true
+  encoder?.kill()
+  browser?.close().catch(() => {})
+}
+process.once('SIGINT', cancel)
+process.once('SIGTERM', cancel)
+try {
+  const mac = process.platform === 'darwin'
+  let executablePath = chromium.executablePath()
+  if (!fs.existsSync(executablePath)) {
+    const cache = path.join(homedir(), 'Library/Caches/ms-playwright')
+    const builds = mac && fs.existsSync(cache) ? fs.readdirSync(cache).filter(d => /^chromium-\d+$/.test(d)).sort().reverse() : []
+    executablePath = builds.flatMap(d => [
+      path.join(cache,d,'chrome-mac-'+process.arch,'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'),
+      path.join(cache,d,'chrome-mac/Chromium.app/Contents/MacOS/Chromium')
+    ]).find(p => fs.existsSync(p))
+  }
+  browser = await chromium.launch({executablePath, handleSIGINT:false, handleSIGTERM:false,
+    args:mac ? ['--ignore-gpu-blocklist','--use-angle=metal'] : []})
+  if (stopped) throw Error('Render cancelled')
+  const page = await browser.newPage({viewport:{width,height}, deviceScaleFactor:1})
+  await page.route('**/*', serve)
+  encoder = spawn('ffmpeg',['-v','error','-n','-f','image2pipe','-framerate',String(fps),'-i','-',
+    '-i',audio,'-map','0:v:0','-map','1:a:0','-c:v','libx264','-crf','16','-preset','fast',
+    '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',temp],
+    {stdio:['pipe','ignore','inherit']})
+  closed = once(encoder,'close')
+  const [[code]] = await Promise.all([closed, pipeline(capture(page), encoder.stdin)])
+  if (stopped || code !== 0) throw Error('FFmpeg exited ' + code)
+  verify()
+  fs.renameSync(temp, output)
+  console.log(output, frames, 'frames')
+} finally {
+  if (encoder?.exitCode === null) encoder.kill()
+  await Promise.allSettled([closed, browser?.close()])
+  fs.rmSync(temp, {force:true})
+}

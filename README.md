@@ -1,6 +1,6 @@
 # cutaway-3d-explainer-skills
 
-将 **「选题筛选 → 60 秒五阶段纯旁白 → 5 张 9:16 3D 剖面参考图 → 原始音频时间戳 + Vite + Three.js + Playwright + FFmpeg 确定性 60fps 剖面科普视频」** 完整工作流封装为 **5 个跨 Agent 通用 Skill**。
+将 **「选题筛选 → 60 秒五阶段纯旁白 → 5 张 9:16 3D 剖面参考图 → 原始音频时间戳 + Vite + Three.js + Playwright + FFmpeg 确定性 60fps 剖面科普视频」** 完整工作流封装为 **6 个跨 Agent 通用 Skill**。
 
 遵循通用 Agent Skills 规范，可直接用于 **Antigravity、Claude Code、Codex、Cursor** 等支持 Markdown 技能的 AI 编程助手。
 
@@ -10,7 +10,7 @@
 
 ### 方式一：终端一键安装（推荐）
 
-自动拉取最新仓库至 `~/.local/share/cutaway-3d-explainer-skills`，并将全部 5 个 Skill 软链至 `~/.agents/skills/`、`~/.gemini/config/skills/`（如检测到 `~/.claude` 或 `~/.codex` 也会自动建立软链）：
+自动拉取最新仓库至 `~/.local/share/cutaway-3d-explainer-skills`，并将全部 6 个 Skill 软链至 `~/.agents/skills/`、`~/.gemini/config/skills/`（如检测到 `~/.claude` 或 `~/.codex` 也会自动建立软链）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/didi4007/cutaway-3d-explainer-skills/main/install.sh | bash
@@ -30,7 +30,7 @@ bash ~/.local/share/cutaway-3d-explainer-skills/install.sh
 
 ---
 
-## 套件包含的 5 个 Skill
+## 套件包含的 6 个 Skill
 
 | Skill 名称 | 阶段 | 核心能力与产出 |
 | :--- | :--- | :--- |
@@ -41,6 +41,15 @@ bash ~/.local/share/cutaway-3d-explainer-skills/install.sh
 | [`cutaway-threejs-studio`](./skills/cutaway-threejs-studio/SKILL.md) | 阶段 4 · 3D 视频 | 校验原始音频、`faster-whisper` 逐词时间戳、Vite + Three.js 确定性 `window.seekTo(seconds)` 动画、动态字幕、3D 投影标注、无头 Chromium 自检与 1080×1920 60fps MP4 导出 |
 
 ---
+| [`nano-code2video`](./skills/nano-code2video/SKILL.md) | 阶段 4 · 场景生成与试模 | 按需读取当前引擎的官方指引。可通过工作室使用或手动调用。 |
+
+## 第 4 阶段的 Nano Code2Video
+
+安装后沿用原来的总控或工作室入口。使用 [NVlabs/nanolize 单机技能](https://github.com/NVlabs/nanolize/tree/b922c40d157a5a8aa7e4f6f7a6244cc983e04ba3/nano-code2video/skill)，无需 Slurm、后台服务或额外模型账号。上游文件适用 [Apache 2.0](skills/nano-code2video/LICENSE)，保留原始 references 和 assets，仅在技能说明添加手动调用元数据与来源。更新时重新核对捕获驱动第 4 行规格、接口及预览测试。无需对已有工程运行整库重写。
+
+- 新场景按[工作室约定](skills/cutaway-threejs-studio/SKILL.md)准备五镜 shots.json 和 scene.js 或 scene.py。在项目根目录执行 `python3 ~/.local/share/cutaway-3d-explainer-skills/skills/cutaway-threejs-studio/scripts/nano_preview.py 3` 取第三镜六帧，去掉 3 则取全片六帧。预览不会替换成片。
+- 旧版 Vite 继续使用原来的预览页面。新版正式审片前，旧工程需按实际录音和分镜补齐 shots.json、timeline.scenes 与 setReviewClean。更新工作室后，已经复制进旧工程的脚本不会被安装器覆盖。合并工程定制后再使用新的 render.js。它要求已构建的 dist 包含资源，旁白和时间轴时长一致。先检查音频，导出到同目录临时文件，核验后原子替换。
+- 回归测试使用 Node 22、Three.js、Vite、playwright-core、Chromium、FFmpeg、ffprobe、Python 3。设 `TEST_MODULES` 为已有工程 node_modules 的绝对路径，运行 `python3 -m unittest discover -s tests -v`。测试在临时目录执行，不读取项目旁白。
 
 ## 内置可复用脚本与避坑手册
 
