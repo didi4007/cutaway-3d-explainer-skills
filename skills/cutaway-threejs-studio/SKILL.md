@@ -8,6 +8,8 @@ description: >-
 
 # 3D 剖面工作室 · Nano Code2Video
 
+动笔前按`~/.agents/skills/mengdi-zaoqidian/references/attention-first.md`的十二条检查本次可改的部分。写分镜或构图前，对齐口播首句、首镜里的具体动作、下一镜能解释的机制和封面焦点。试模先静音核动作，再对声核顺序，缩小到目标信息流宽度核主体。已有音频和确认的镜头保持不变，纯技术修复不改稿。独立安装若缺此文件，先按本段检查，再按本阶段原有约定交付。
+
 ## 第 4 阶段从这里开始
 
 调用本阶段时，先读 [NVlabs 的 nano-code2video](../nano-code2video/SKILL.md)，再按引擎只读 [Three.js](../nano-code2video/references/threejs.md) 或 [Blender](../nano-code2video/references/blender.md)。同一任务只加载一次。Studio 负责输入、审片和交付，Nano 负责第一版场景代码、动画和试渲染。下文是本项目明确要求，优先保留真实旁白、Vite 预览、字幕、QA 与既有工程文件。不要创建合成旁白、第二套成片驱动，也不要按上游清理建议删除用户文件。

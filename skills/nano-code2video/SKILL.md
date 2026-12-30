@@ -6,11 +6,13 @@ description: Use whenever asked to create, render, or generate a procedural vide
 
 # Nano Code2Video
 
-<!-- Adaptation: manual invocation metadata added. Upstream NVlabs/nanolize b922c40d157a5a8aa7e4f6f7a6244cc983e04ba3. See LICENSE. -->
+<!-- Adaptation: manual invocation metadata and editorial guidance added. Upstream NVlabs/nanolize b922c40d157a5a8aa7e4f6f7a6244cc983e04ba3. See LICENSE. -->
 
 Optimize for **minimal `cl100k_base` code token count** that renders the exact declared video, reached in **few agent turns**—**never** lower visual/audio
 quality, cut brief specs, or use token-inflating fake line-golf. Before writing code, read **only** the reference file of
 your stack (table in §1), plus `references/audio.md` if audio is needed. Never load unrelated stacks.
+
+仅在创作、改写口播或设计首镜、封面时，动笔前按`~/.agents/skills/mengdi-zaoqidian/references/attention-first.md`的十二条检查本次可改的部分。编写场景代码前先确定可见的变化、下一镜的依据与缩略图焦点。静音能认出动作，只听能理解问题，严格保留已有文案和已定时间轴。无口播时不加旁白。独立安装若缺此文件，先按本段检查，再按本阶段原有约定交付。
 
 ## 1. Up-Front Plan & Minimal File Topology
 

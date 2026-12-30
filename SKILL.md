@@ -12,6 +12,8 @@ description: >-
 
 本技能是整套 `cutaway-3d-explainer-skills` 的总控入口，负责按顺序调度 4 个原子技能，并在关键节点执行**人机确认门禁**。
 
+动笔前按`~/.agents/skills/mengdi-zaoqidian/references/attention-first.md`的十二条检查本次可改的部分。先找能入镜的现象、观众会追问的一个原因和可核对的结构依据，串起选题、口播首句、封面焦点和下一镜的证据。直接进入任一阶段也适用。仅做封面时只取已定素材设计所需画幅，不启动其余阶段。内部判断随阶段传递，不追加确认，不挪动既有门禁。独立安装若缺此文件，先按本段检查，再按本阶段原有约定交付。
+
 ## 四阶段工作流与 3 道硬性门禁
 
 1. **阶段 1 · 选题筛选** → 读取并遵循 [cutaway-topic-scout](./skills/cutaway-topic-scout/SKILL.md)
